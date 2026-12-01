@@ -107,27 +107,29 @@ Required by the [chi](https://github.com/go-chi/chi) router's `ClientIPFromXFFTr
 All development tools are available via Docker (no local installation needed):
 
 ```bash
-make sqlc      # Generate SQLC code
-make db-migrate-up # Run database migrations
-make docs      # generate swagger (openAPI) docs
-make swag-fmt  # format swag comments
-make psql      # run psql against the dev database
-make lint      # run staticcheck linter
-make security  # run gosec security analysis
-make vet       # run go vet
+make sqlc            # Generate SQLC code
+make db-migrate-up   # Run database migrations
+make db-migrate-redo # Roll back the latest migration and reapply it
+make docs            # Generate swagger (openAPI) docs
+make swag-fmt        # Format swag comments
+make psql            # Run psql against the dev database
+make lint            # Run staticcheck linter
+make security        # Run gosec security analysis
+make vet             # Run go vet
 ```
 
 To run the tests (needs a local install of go)
 ```bash
-make test      # Run all tests (system and integration)
+make test      # Run all tests (unit and integration)
+make test-race # Run all tests with the race detector (used by make check and CI)
 ```
 
-to run all tests and checks (fmt, vet, lint, security) before committing:
+To run all tests and checks (codegen, fmt, vet, lint, security, vuln, race-enabled tests) before committing:
 ```bash
-make check     # Run all tests and checks 
+make check     # Run all tests and checks
 ```
 
-If there are updates to the go dependencies (go.mod), you will need to rebuild the app container:
+Rebuild the dev image when the Go version in `app/go.mod` or the inline Dockerfile in `docker-compose.yml` changes:
 
 ```bash
 make docker-build

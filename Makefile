@@ -3,9 +3,9 @@
 
 .PHONY: help check-env check-containers \
 	docker-up docker-down docker-reset docker-build docker-up-db docker-down-db docker-up-app docker-down-app docker-restart-app restart logs \
-	psql db-migrate-up db-migrate-down delete-envelopes \
+	psql db-migrate-up db-migrate-down db-migrate-redo delete-envelopes \
 	generate sqlc docs swag-fmt \
-	check fmt vet lint security vuln test update-tools clean
+	check fmt vet lint security vuln test test-race update-tools clean
 
 export GO_VERSION := $(shell grep '^go ' app/go.mod | awk '{print $$2}')
 
@@ -16,6 +16,12 @@ DB_NAME = pint_demo
 
 # run a command in the app container from the app directory
 APP_EXEC = docker compose exec $(APP_SERVICE) sh -c
+
+# go tool recompiles a tool when go.mod changes (e.g. after a dependabot bump). Some tool
+# dependencies (gosec's AI SDKs in particular) need >2GB each to compile, so building them in
+# parallel exhausts the Docker VM's memory - limit the build to one package at a time.
+# The tools are defined in a separate module (app/tools/go.mod) so their dependencies stay out of app/go.mod.
+GO_TOOL = GOFLAGS=-p=1 go tool -modfile=tools/go.mod
 
 # Default target - show available commands
 help:
@@ -37,6 +43,7 @@ help:
 	@echo "  make psql               - Run psql against the dev database"
 	@echo "  make db-migrate-up      - Run database migrations (goose up)"
 	@echo "  make db-migrate-down    - Reset database and reapply migrations (goose down-to 0 > up)"
+	@echo "  make db-migrate-redo    - Roll back the latest migration and reapply it (goose redo)"
 	@echo "  make delete-envelopes   - Delete all envelopes from the database"
 	@echo "  make generate           - Generate docs and code (swagger + sqlc)"
 	@echo "  make sqlc               - Generate sqlc code"
@@ -49,7 +56,8 @@ help:
 	@echo "  make security           - Run gosec security analysis"
 	@echo "  make vuln               - Run govulncheck vulnerability scan"
 	@echo "  make test               - Run tests (requires a local Go installation)"
-	@echo "  make update-tools       - Upgrade the go tools in app/go.mod (run after bumping the Go version)"
+	@echo "  make test-race          - Run tests with the race detector (as make check and CI do)"
+	@echo "  make update-tools       - Upgrade the go tools in app/tools/go.mod (run after bumping the Go version)"
 	@echo "  make clean              - Clean build artifacts"
 
 # Check the .env file needed to run the app in dev mode exists
@@ -128,13 +136,18 @@ psql:
 # Run database migrations
 db-migrate-up: check-containers
 	@echo "🔄 Running database migrations..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool goose -dir sql/schema postgres "$$DATABASE_URL" -env=none up'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) goose -dir sql/schema postgres "$$DATABASE_URL" -env=none up'
 
 # Reset database and reapply migrations
 db-migrate-down: check-containers
 	@echo "🔄 Resetting database..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool goose -dir sql/schema postgres "$$DATABASE_URL" -env=none down-to 0'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) goose -dir sql/schema postgres "$$DATABASE_URL" -env=none down-to 0'
 	@$(MAKE) db-migrate-up
+
+# Roll back the latest migration and reapply it - use when working on a new migration
+db-migrate-redo: check-containers
+	@echo "🔄 Redoing latest migration..."
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) goose -dir sql/schema postgres "$$DATABASE_URL" -env=none redo'
 
 # Delete the envelopes from the database
 delete-envelopes: check-containers
@@ -147,17 +160,17 @@ generate: docs sqlc swag-fmt
 # Generate type-safe SQL code
 sqlc: check-containers
 	@echo "🔄 Generating sqlc code..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool sqlc generate'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) sqlc generate'
 
 # Generate swagger documentation
 docs: check-containers
 	@echo "🔄 Generating swagger documentation..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool swag init --parseInternal -g ./cmd/pint-server/main.go'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) swag init --parseInternal -g ./cmd/pint-server/main.go --outputTypes json,yaml'
 
-# Format swag comments
+# Format swag comments (exclude sqlc-generated database package so swag fmt doesn't regroup its imports)
 swag-fmt: check-containers
 	@echo "🔄 Formatting swag comments..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool swag fmt'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) swag fmt --exclude ./internal/database'
 
 # Format code
 fmt: check-containers
@@ -172,17 +185,17 @@ vet: check-containers
 # Run staticcheck linter
 lint: check-containers
 	@echo "🔄 Running staticcheck..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool staticcheck ./...'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) staticcheck ./...'
 
 # Run security analysis
 security: check-containers
 	@echo "🔄 Running security analysis..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool gosec -exclude-generated ./...'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) gosec -exclude-generated ./...'
 
 # Run vulnerability scan
 vuln: check-containers
 	@echo "🔍 Running vulnerability scan..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go tool govulncheck ./...'
+	@$(APP_EXEC) 'cd /pint-demo/app && $(GO_TOOL) govulncheck ./...'
 
 # Run tests (requires a local installation of go)
 test:
@@ -191,20 +204,23 @@ test:
 	@echo "🧪 Running integration tests..."
 	@cd app && go test -v -count=1 -tags=integration ./test/integration/
 
-# Upgrade the go tools listed in app/go.mod (staticcheck, govulncheck, sqlc etc).
-# Run after bumping the go version in app/go.mod and rebuilding the image (make docker-build) -
-# the tools must support the new Go version.
-# Afterwards rebuild the image again so the new tool versions are precompiled - otherwise
-# `go tool` compiles them inside the memory-limited app container and can get OOM killed
-# (gosec pulls in some very large dependencies). Then run make check and commit app/go.mod and app/go.sum.
+# Run tests with the data race detector (slower - used by make check and CI)
+test-race:
+	@echo "🧪 Running tests with the race detector..."
+	@cd app && go test -race ./...
+	@echo "🧪 Running integration tests with the race detector..."
+	@cd app && go test -race -v -count=1 -tags=integration ./test/integration/
+
+# Upgrade the go tools listed in app/tools/go.mod (staticcheck, govulncheck, sqlc etc) and set its go
+# version to match app/go.mod. Run after bumping the go version in app/go.mod and rebuilding the image
+# (make docker-build) - the tools must support the new Go version. Then run make check and commit
+# app/tools/go.mod and app/tools/go.sum.
 update-tools: check-containers
 	@echo "🔧 Updating go tools..."
-	@$(APP_EXEC) 'cd /pint-demo/app && go get tool && go mod tidy'
-	@echo ""
-	@echo "⚠️  Now run 'make docker-build' and restart the app container to precompile the updated tools"
+	@$(APP_EXEC) 'cd /pint-demo/app/tools && go mod edit -go=$(GO_VERSION) && go get tool && go mod tidy'
 
 # Main target: run all checks before committing
-check: generate fmt vet lint security vuln test
+check: generate fmt vet lint security vuln test-race
 	@echo ""
 	@echo "✅ All checks passed! Ready to commit."
 

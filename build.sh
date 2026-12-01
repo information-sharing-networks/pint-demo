@@ -45,7 +45,7 @@ bump_version() {
 }
 
 if [ ! -f "app/go.mod" ]; then
-    echo "Error: Run from signalsd root directory" >&2
+    echo "Error: Run from pint-demo root directory" >&2
     exit 1
 fi
 
@@ -100,7 +100,8 @@ VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
 BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 
-LDFLAGS="-X github.com/information-sharing-networks/pint-demo/app/internal/version.version=$VERSION \
+LDFLAGS="-s -w \
+    -X github.com/information-sharing-networks/pint-demo/app/internal/version.version=$VERSION \
     -X github.com/information-sharing-networks/pint-demo/app/internal/version.buildDate=$BUILD_DATE \
     -X github.com/information-sharing-networks/pint-demo/app/internal/version.gitCommit=$GIT_COMMIT"
 
@@ -108,22 +109,21 @@ cd app
 
 echo
 
-if [ ${LINUX} ]; then
+if [ "${LINUX}" ]; then
     echo "Building $VERSION (linux binary)"
-    GOOS=linux 
-    GOARCH=amd64
- else
+    export GOOS=linux
+    export GOARCH=amd64
+else
     echo "Building $VERSION (Mac darwin binary)"
-    GOOS=""
-    GOARCH=""
+    unset GOOS GOARCH
 fi
 
 echo "Building server"
-go build -ldflags "$LDFLAGS" -o bin/pint-server ./cmd/pint-server
+go build -trimpath -ldflags "$LDFLAGS" -o bin/pint-server ./cmd/pint-server
 echo "Building client"
-go build -ldflags "$LDFLAGS" -o bin/pint-client ./cmd/pint-client
+go build -trimpath -ldflags "$LDFLAGS" -o bin/pint-client ./cmd/pint-client
 echo "Building keygen"
-go build -ldflags "$LDFLAGS" -o bin/keygen ./cmd/keygen
+go build -trimpath -ldflags "$LDFLAGS" -o bin/keygen ./cmd/keygen
 
 
 echo "Build complete: see app/bin for binaries"

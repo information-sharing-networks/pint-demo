@@ -3,31 +3,37 @@
 # Please see the documentation for all configuration options:
 # https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 
-
 version: 2
 updates:
-  - package-ecosystem: "gomod" # See documentation for possible values
-    directory: "/app" # Location of package manifests
+  # app/tools is a separate module for the go tools (sqlc, goose, staticcheck etc), so their
+  # dependencies stay out of app/go.mod.
+  - package-ecosystem: "gomod"
+    directories:
+      - "/app"
+      - "/app/tools"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "deps"
       include: "scope"
-    open-pull-requests-limit: 10 
+    open-pull-requests-limit: 10
     groups:
-      tools:
-        patterns:
-          - "golang.org/x/vuln"
-          - "honnef.co/go/tools/*"
-          - "github.com/a-h/templ/*"
-          - "github.com/air-verse/air"
-          - "github.com/pressly/goose/v3"
-          - "github.com/sqlc-dev/sqlc"
-          - "github.com/swaggo/swag"
-          - "github.com/securego/gosec/*"
       golang-x:
         patterns:
-          - "golang.org/x/*" 
+          - "golang.org/x/*"
       dependencies:
         patterns:
-          - "*"  
+          - "*"
+
+  # actions used in .github/workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

@@ -3,7 +3,7 @@ tmp_dir = "tmp"
 
 [build]
   entrypoint = "./bin/pint-server"
-  cmd = "swag init -g ./cmd/pint-server/main.go && sqlc generate && go build -o ./bin/pint-server ./cmd/pint-server/main.go"
+  cmd = "go tool -modfile=tools/go.mod swag init --parseInternal -g ./cmd/pint-server/main.go --outputTypes json,yaml && go tool -modfile=tools/go.mod swag fmt --exclude ./internal/database && go tool -modfile=tools/go.mod sqlc generate && go build -o ./bin/pint-server ./cmd/pint-server/main.go"
   delay = 1000
   exclude_dir = ["tmp", "internal/database", "docs"]
   exclude_file = []

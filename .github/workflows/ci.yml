@@ -13,12 +13,13 @@ on:
 permissions:
   security-events: write
   actions: read
-  contents: read  
+  contents: read
 
 jobs:
   tests:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -48,17 +49,23 @@ jobs:
         with:
           go-version-file: app/go.mod
           cache: true
-          cache-dependency-path: app/go.sum
+          cache-dependency-path: |
+            app/go.sum
+            app/tools/go.sum
 
       - name: Download Go modules
         run: go mod download
 
-      - name: Run tests
-        run: go test ./... || exit 1
+      - name: Run unit tests
+        run: go test -race ./... || exit 1
+
+      - name: Run integration tests
+        run: go test -race -v -tags=integration ./test/integration/ || exit 1
 
   formatting:
     name: Formatting and linting
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     defaults:
       run:
@@ -73,23 +80,34 @@ jobs:
         with:
           go-version-file: app/go.mod
           cache: true
-          cache-dependency-path: app/go.sum
+          cache-dependency-path: |
+            app/go.sum
+            app/tools/go.sum
 
       - name: Download Go modules
         run: go mod download
 
+      # gofmt -l lists files that need formatting without changing them (go fmt rewrites files and exits 0)
       - name: Check formatting
-        run: go fmt ./... || exit 1
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt formatted (run 'make fmt'):"
+            echo "$unformatted"
+            gofmt -d $unformatted
+            exit 1
+          fi
 
       - name: Run vet
         run: go vet ./... || exit 1
 
       - name: Run staticcheck
-        run: go tool staticcheck ./... || exit 1
+        run: go tool -modfile=tools/go.mod staticcheck ./... || exit 1
 
   security:
     name: Security analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     defaults:
       run:
@@ -103,17 +121,19 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: app/go.mod
-          cache: true                                
-          cache-dependency-path: app/go.sum    
+          cache: true
+          cache-dependency-path: |
+            app/go.sum
+            app/tools/go.sum
 
       - name: Download Go modules
         run: go mod download
 
       - name: Run gosec
-        run: go tool gosec -exclude-generated ./... 
+        run: go tool -modfile=tools/go.mod gosec -exclude-generated ./...
 
       - name: Run govulncheck
-        run: go tool govulncheck ./...
+        run: go tool -modfile=tools/go.mod govulncheck ./...
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
@@ -128,4 +148,3 @@ jobs:
         if: >
           github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository
-
